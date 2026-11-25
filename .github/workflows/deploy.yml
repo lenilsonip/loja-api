@@ -116,14 +116,19 @@ jobs:
           aws s3api put-object --bucket "$BUCKET" --key "$chave" --body "$arquivo"
 
       - name: Executar deploy e conferir resultado na EC2
-        if: inputs.componente == 'frontend'
         shell: bash
         run: |
           set -euo pipefail
 
+          parametros=()
+          if [[ "$COMPONENTE" == "backend" ]]; then
+            parametros=(--parameters "Commit=$GITHUB_SHA")
+          fi
+
           comando=$(aws ssm send-command \
             --instance-ids "$INSTANCIA" \
             --document-name "loja-lab-deploy-$COMPONENTE" \
+            "${parametros[@]}" \
             --query 'Command.CommandId' --output text)
 
           echo "Comando SSM: $comando"
