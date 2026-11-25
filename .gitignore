@@ -1,0 +1,13 @@
+# Banco H2 local
+/java/data/
+
+# Build Java e arquivos do Eclipse
+/java/target/
+/java/.classpath
+/java/.project
+/java/.settings/
+
+# Dependências, cache e build Angular
+/angular/node_modules/
+/angular/.angular/
+/angular/dist/

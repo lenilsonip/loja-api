@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: loja-api
+  datasource:
+    url: jdbc:h2:file:./data/loja
+  jpa:
+    hibernate:
+      ddl-auto: update
