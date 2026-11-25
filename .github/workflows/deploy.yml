@@ -38,7 +38,58 @@ jobs:
           role-to-assume: ${{ vars.LOJA_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
 
+      - name: Obter Dockerfile do backend
+        if: inputs.componente == 'backend'
+        uses: actions/checkout@v7
+        with:
+          path: fonte
+
+      - name: Construir e publicar imagem da API
+        if: inputs.componente == 'backend'
+        shell: bash
+        env:
+          ECR_URL: ${{ vars.LOJA_ECR_URL }}
+        run: |
+          set -euo pipefail
+          : "${ECR_URL:?Cadastre a variável LOJA_ECR_URL no repositório}"
+
+          registro="${ECR_URL%%/*}"
+          repositorio="${ECR_URL#*/}"
+          imagem="${ECR_URL}:${GITHUB_SHA}"
+
+          # Uma reexecução do mesmo commit pode encontrar a imagem já publicada.
+          resposta=$(aws ecr batch-get-image \
+            --repository-name "$repositorio" \
+            --image-ids "imageTag=$GITHUB_SHA" \
+            --output json)
+
+          if jq -e '.images | length > 0' <<< "$resposta" >/dev/null; then
+            echo "Imagem já publicada: $imagem"
+            exit 0
+          fi
+          jq -e '.failures[0].failureCode == "ImageNotFound"' \
+            <<< "$resposta" >/dev/null
+
+          shopt -s nullglob
+          jars=(pacote/*.jar)
+          if [[ ${#jars[@]} -ne 1 ]]; then
+            echo "Esperava exatamente um JAR em pacote/. Encontrei ${#jars[@]}." >&2
+            exit 1
+          fi
+
+          mkdir -p imagem/target
+          cp fonte/java/Dockerfile imagem/Dockerfile
+          cp "${jars[0]}" imagem/target/loja-api.jar
+
+          aws ecr get-login-password --region us-east-1 |
+            docker login --username AWS --password-stdin "$registro"
+
+          docker build --tag "$imagem" imagem
+          docker push "$imagem"
+          echo "Imagem publicada: $imagem"
+
       - name: Enviar pacote ao S3
+        if: inputs.componente == 'frontend'
         shell: bash
         run: |
           set -euo pipefail
@@ -65,6 +116,7 @@ jobs:
           aws s3api put-object --bucket "$BUCKET" --key "$chave" --body "$arquivo"
 
       - name: Executar deploy e conferir resultado na EC2
+        if: inputs.componente == 'frontend'
         shell: bash
         run: |
           set -euo pipefail
