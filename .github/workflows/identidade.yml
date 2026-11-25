@@ -1,0 +1,15 @@
+name: Consultar IDs do GitHub
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  identificar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mostrar IDs
+        run: |
+          echo "owner_id=$GITHUB_REPOSITORY_OWNER_ID"
+          echo "repo_id=$GITHUB_REPOSITORY_ID"
