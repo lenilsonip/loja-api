@@ -41,3 +41,14 @@ jobs:
           path: java/target/*.jar
           if-no-files-found: error
           retention-days: 1
+
+  deploy:
+    name: Publicar API
+    needs: backend
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      componente: backend

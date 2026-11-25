@@ -1,0 +1,103 @@
+name: Publicar componente na EC2
+
+on:
+  workflow_call:
+    inputs:
+      componente:
+        type: string
+        required: true
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      id-token: write
+
+    concurrency:
+      group: loja-deploy-${{ inputs.componente }}
+      cancel-in-progress: false
+
+    env:
+      COMPONENTE: ${{ inputs.componente }}
+      BUCKET: ${{ vars.LOJA_BUCKET }}
+      INSTANCIA: ${{ vars.LOJA_EC2_ID }}
+
+    steps:
+      - name: Baixar artefato do build
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.componente == 'backend' && 'loja-api' || 'loja-web' }}
+          path: pacote
+
+      - name: Autenticar na AWS
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ vars.LOJA_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Enviar pacote ao S3
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          case "$COMPONENTE" in
+            backend)
+              jars=(pacote/*.jar)
+              [[ ${#jars[@]} -eq 1 && -f "${jars[0]}" ]]
+              arquivo="${jars[0]}"
+              chave="backend/loja-api.jar"
+              ;;
+            frontend)
+              test -s pacote/index.html
+              tar -czf loja-web.tar.gz -C pacote .
+              arquivo="loja-web.tar.gz"
+              chave="frontend/loja-web.tar.gz"
+              ;;
+            *)
+              echo "Componente desconhecido: $COMPONENTE"
+              exit 1
+              ;;
+          esac
+
+          aws s3api put-object --bucket "$BUCKET" --key "$chave" --body "$arquivo"
+
+      - name: Executar deploy e conferir resultado na EC2
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          comando=$(aws ssm send-command \
+            --instance-ids "$INSTANCIA" \
+            --document-name "loja-lab-deploy-$COMPONENTE" \
+            --query 'Command.CommandId' --output text)
+
+          echo "Comando SSM: $comando"
+
+          for tentativa in {1..72}; do
+            if resposta=$(aws ssm get-command-invocation \
+              --command-id "$comando" --instance-id "$INSTANCIA" 2>&1); then
+
+              status=$(jq -r '.Status' <<< "$resposta")
+              case "$status" in
+                Success)
+                  jq -r '.StandardOutputContent' <<< "$resposta"
+                  exit 0
+                  ;;
+                Pending|InProgress|Delayed) ;;
+                *)
+                  jq -r '.Status, .StandardOutputContent, .StandardErrorContent' <<< "$resposta"
+                  exit 1
+                  ;;
+              esac
+            elif [[ "$resposta" != *InvocationDoesNotExist* ]]; then
+              echo "$resposta" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          echo "Tempo esgotado aguardando o comando SSM $comando."
+          exit 1
